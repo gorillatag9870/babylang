@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BabyLang 0.2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#f4f7fb;font-family:system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:22px}h1{margin:0;font-size:clamp(2rem,6vw,3rem)}.sub,.hint{color:#b8c5d8}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{background:#1a2638;border:1px solid #34445d;border-radius:16px;padding:16px;min-width:0}
+h2{font-size:1.1rem;margin:0 0 12px}textarea,#output{width:100%;min-height:280px;border:1px solid #455875;border-radius:10px;background:#0b1220;color:#eaf2ff;padding:14px;font:16px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+textarea{resize:vertical}.buttons{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+button{border:0;border-radius:10px;padding:11px 16px;font-weight:700;cursor:pointer;background:#75e0b2;color:#10251d}button.secondary{background:#34445d;color:#f4f7fb}
+button:focus-visible,textarea:focus-visible{outline:3px solid #f6c85f;outline-offset:2px}.status{margin-top:10px;color:#b8c5d8;min-height:1.4em}
+code{color:#a9f0d0}.commands p{margin:8px 0}
+@media(max-width:700px){main{padding:15px}.grid{grid-template-columns:1fr}textarea,#output{min-height:220px}}
+</style>
+</head>
+<body>
+<main>
+<h1>🍼 BabyLang 0.2</h1>
+<p class="sub">Tiny commands. No indentation. No parentheses.</p>
+<div class="grid">
+<section>
+<h2>Your program</h2>
+<textarea id="code" spellcheck="false" aria-label="BabyLang program">my name is Bob
+say hello
+say name
+wait 1
+say bye bye
+bye</textarea>
+<div class="buttons">
+<button id="run">▶ Run</button>
+<button class="secondary" id="example">Load example</button>
+<button class="secondary" id="clearCode">Clear code</button>
+</div>
+<p class="hint">Write one command per line. Spaces at the start or end are ignored. Lines starting with # are comments.</p>
+</section>
+<section>
+<h2>Output</h2>
+<div id="output" role="log" aria-live="polite">Press Run to start!</div>
+<div class="status" id="status">Ready.</div>
+<div class="buttons"><button class="secondary" id="clearOutput">Clear output</button></div>
+</section>
+</div>
+<section class="commands" style="margin-top:16px">
+<h2>BabyLang words</h2>
+<p><code>say hello</code> — show words</p>
+<p><code>my name is Bob</code> — remember that name</p>
+<p><code>say name</code> — say the remembered name</p>
+<p><code>wait 2</code> — pause for 2 seconds (0 to 10)</p>
+<p><code>clear</code> — clear the output</p>
+<p><code>repeat 3 say hi</code> — say hi three times</p>
+<p><code>bye</code> — stop the program</p>
+<p class="hint">No indented blocks are needed. Repeat keeps everything on one line.</p>
+</section>
+</main>
+<script>
+(() => {
+ const $ = id => document.getElementById(id);
+ const codeBox=$('code'), output=$('output'), status=$('status');
+ let runId=0;
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ function say(text){output.textContent+=(output.textContent?'\\n':'')+text;}
+ function parse(raw,lineNo){
+   const line=raw.trim();
+   if(!line||line.startsWith('#')) return null;
+   const memory=line.match(/^my\\s+(.+?)\\s+is\\s+(.+)$/i);
+   if(memory) return {type:'remember',key:memory[1].trim().toLowerCase(),value:memory[2].trim(),lineNo};
+   const repeat=line.match(/^repeat\\s+(\\d+)\\s+(.+)$/i);
+   if(repeat) return {type:'repeat',count:Number(repeat[1]),rest:parse(repeat[2],lineNo),lineNo};
+   const match=line.match(/^(say|wait|clear|bye)(?:\\s+(.*))?$/i);
+   if(!match) throw Error(`Line ${lineNo}: I don't know this command yet: ${line}`);
+   return {type:match[1].toLowerCase(),arg:(match[2]||'').trim(),lineNo};
+ }
+ async function run(){
+   const id=++runId; output.textContent=''; status.textContent='Running...';
+   const memory={};
+   try{
+     const commands=codeBox.value.split(/\\r?\\n/).map((line,i)=>parse(line,i+1)).filter(Boolean);
+     async function execute(command){
+       if(id!==runId) return false;
+       switch(command.type){
+         case 'remember':
+           if(!command.key||!command.value) throw Error(`Line ${command.lineNo}: write something after "is".`);
+           memory[command.key]=command.value; return true;
+         case 'say':{
+           if(!command.arg) throw Error(`Line ${command.lineNo}: try "say hello".`);
+           const key=command.arg.toLowerCase();
+           say(Object.prototype.hasOwnProperty.call(memory,key)?memory[key]:command.arg); return true;
+         }
+         case 'wait':{
+           const n=Number(command.arg);
+           if(!command.arg||!Number.isFinite(n)||n<0||n>10) throw Error(`Line ${command.lineNo}: wait needs a number from 0 to 10.`);
+           await sleep(n*1000); return id===runId;
+         }
+         case 'clear': output.textContent=''; return true;
+         case 'bye': return false;
+         default: throw Error(`Line ${command.lineNo}: I can't do that yet.`);
+       }
+     }
+     for(const command of commands){
+       if(id!==runId) return;
+       if(command.type==='repeat'){
+         if(!Number.isInteger(command.count)||command.count<1||command.count>20||!command.rest||command.rest.type==='repeat'||command.rest.type==='bye'||command.rest.type==='remember')
+           throw Error(`Line ${command.lineNo}: use repeat 1 to 20 followed by say, wait, or clear.`);
+         for(let i=0;i<command.count;i++){if(!(await execute(command.rest))) break;}
+       }else if(!(await execute(command))) break;
+     }
+     if(id===runId) status.textContent='Finished! 🎉';
+   }catch(e){if(id===runId){say('Oops! '+e.message);status.textContent='Please fix that little mistake.';}}
+ }
+ $('run').addEventListener('click',run);
+ $('example').addEventListener('click',()=>{++runId;codeBox.value='my pet is Bunny\\nsay hello\\nsay pet\\nrepeat 3 say hop!\\nwait 1\\nsay all done\\nbye';status.textContent='Example loaded.';});
+ $('clearCode').addEventListener('click',()=>{++runId;codeBox.value='';status.textContent='Code cleared.';});
+ $('clearOutput').addEventListener('click',()=>{++runId;output.textContent='';status.textContent='Output cleared.';});
+})();
+</script>
+</body>
+</html>
